@@ -8,11 +8,6 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
-    parameters {
-        choice(name: 'BROWSER', choices: ['chrome'], description: 'Browser')
-        string(name: 'BROWSER_SIZE', defaultValue: '1920x1080', description: 'Browser window size, WIDTHxHEIGHT')
-    }
-
     environment {
         ALLURE_VERSION = '2.46.1'
         ALLURE_SHA256 = '37428164f310c8d137cfdd2c3a25d049b233261ddab13e1bd4dfd7627b5cbf8d'
@@ -92,38 +87,26 @@ pipeline {
             archiveArtifacts artifacts: 'build/allure-results/**,build/allure-report/**', allowEmptyArchive: true
             script {
                 def notifyStatus = currentBuild.currentResult == 'SUCCESS' ? 'success' : 'failure'
-                try {
-                    withCredentials([
-                        string(credentialsId: 'telegram-bot-token', variable: 'TELEGRAM_BOT_TOKEN'),
-                        string(credentialsId: 'telegram-chat-id', variable: 'TELEGRAM_CHAT_ID')
-                    ]) {
-                        withEnv([
-                            'NOTIFY_CI=Jenkins',
-                            "NOTIFY_BUILD_STATUS=${notifyStatus}",
-                            "NOTIFY_RUN_URL=${BUILD_URL}"
-                        ]) {
-                            def notifyRc = sh(returnStatus: true, script: '''
-                                if ! command -v python3 > /dev/null 2>&1; then
-                                    echo "python3 not found on agent; Telegram notification skipped"
-                                    exit 0
-                                fi
-                                export NOTIFY_PROJECT="$(git config --get remote.origin.url)"
-                                export NOTIFY_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "${GIT_BRANCH:-unknown}")"
-                                export NOTIFY_COMMIT="$(git rev-parse --short HEAD)"
-                                python3 scripts/telegram_notify.py
-                            ''')
-                            if (notifyRc != 0) {
-                                echo "Telegram notification failed with exit code ${notifyRc}"
-                                if (currentBuild.currentResult == 'SUCCESS') {
-                                    currentBuild.result = 'FAILURE'
-                                }
-                            }
+                withEnv([
+                    'NOTIFY_CI=Jenkins',
+                    "NOTIFY_BUILD_STATUS=${notifyStatus}",
+                    "NOTIFY_RUN_URL=${BUILD_URL}"
+                ]) {
+                    def notifyRc = sh(returnStatus: true, script: '''
+                        if ! command -v python3 > /dev/null 2>&1; then
+                            echo "python3 not found on agent; Telegram notification skipped"
+                            exit 0
+                        fi
+                        export NOTIFY_PROJECT="$(git config --get remote.origin.url)"
+                        export NOTIFY_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "${GIT_BRANCH:-unknown}")"
+                        export NOTIFY_COMMIT="$(git rev-parse --short HEAD)"
+                        python3 scripts/telegram_notify.py
+                    ''')
+                    if (notifyRc != 0) {
+                        echo "Telegram notification failed with exit code ${notifyRc}"
+                        if (currentBuild.currentResult == 'SUCCESS') {
+                            currentBuild.result = 'FAILURE'
                         }
-                    }
-                } catch (notifyError) {
-                    echo "Telegram notification failed: ${notifyError}"
-                    if (currentBuild.currentResult == 'SUCCESS') {
-                        currentBuild.result = 'FAILURE'
                     }
                 }
             }
