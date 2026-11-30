@@ -42,6 +42,13 @@ pipeline {
         stage('Show tool versions') {
             steps {
                 sh '''
+                    cat /etc/os-release 2>/dev/null || true
+                    echo "uid=$(id -u)"
+                    if command -v sudo > /dev/null 2>&1 && sudo -n true 2>/dev/null; then
+                        echo "sudo: passwordless"
+                    else
+                        echo "sudo: unavailable"
+                    fi
                     java -version
                     for tool in google-chrome chromium chromium-browser chromedriver unzip; do
                         path=$(command -v "$tool" 2>/dev/null || true)
@@ -64,7 +71,22 @@ pipeline {
                     curl -fsSL -o "$WORKSPACE_TMP/chromedriver-linux64.zip" "$base/chromedriver-linux64.zip"
                     unzip -q -o "$WORKSPACE_TMP/chrome-headless-shell-linux64.zip" -d "$WORKSPACE_TMP"
                     unzip -q -o "$WORKSPACE_TMP/chromedriver-linux64.zip" -d "$WORKSPACE_TMP"
-                    "$WORKSPACE_TMP/chrome-headless-shell-linux64/chrome-headless-shell" --version
+                    shell="$WORKSPACE_TMP/chrome-headless-shell-linux64/chrome-headless-shell"
+                    packages="libglib2.0-0t64 libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2"
+                    if ! "$shell" --version > /dev/null 2>&1; then
+                        if [ "$(id -u)" -eq 0 ]; then
+                            apt-get update -qq
+                            apt-get install -y -qq $packages 2>/dev/null || apt-get install -y -qq $(echo $packages | sed 's/t64//g')
+                        elif command -v sudo > /dev/null 2>&1 && sudo -n true 2>/dev/null; then
+                            sudo apt-get update -qq
+                            sudo apt-get install -y -qq $packages 2>/dev/null || sudo apt-get install -y -qq $(echo $packages | sed 's/t64//g')
+                        else
+                            echo "No root/sudo to install Chrome system libraries; missing:"
+                            ldd "$shell" 2>/dev/null | grep 'not found' || true
+                            exit 1
+                        fi
+                    fi
+                    "$shell" --version
                     "$WORKSPACE_TMP/chromedriver-linux64/chromedriver" --version
                 '''
             }
