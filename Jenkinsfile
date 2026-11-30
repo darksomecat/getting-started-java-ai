@@ -8,6 +8,11 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
+    parameters {
+        choice(name: 'BROWSER', choices: ['chrome'], description: 'Browser')
+        string(name: 'BROWSER_SIZE', defaultValue: '1920x1080', description: 'Browser window size, WIDTHxHEIGHT')
+    }
+
     environment {
         ALLURE_VERSION = '2.46.1'
         ALLURE_SHA256 = '37428164f310c8d137cfdd2c3a25d049b233261ddab13e1bd4dfd7627b5cbf8d'
@@ -103,29 +108,22 @@ pipeline {
             archiveArtifacts artifacts: 'build/allure-results/**,build/allure-report/**,build/test-results/test/**', allowEmptyArchive: true
             script {
                 try {
-                    def totals = [tests: 0, failures: 0, errors: 0, skipped: 0]
-                    def found = false
-                    def problems = []
-                    findFiles(glob: 'build/test-results/test/*.xml').each { file ->
-                        try {
-                            def root = new XmlParser(false, false).parse("${WORKSPACE}/${file.path}")
-                            def suites = root.name() == 'testsuite' ? [root] : (root.name() == 'testsuites' ? root.'testsuite' : [])
-                            if (!suites) {
-                                problems << "${file.path}: no <testsuite> elements"
-                                return
-                            }
-                            found = true
-                            suites.each { suite ->
-                                totals.tests += (suite.@tests ?: '0') as int
-                                totals.failures += (suite.@failures ?: '0') as int
-                                totals.errors += (suite.@errors ?: '0') as int
-                                totals.skipped += (suite.@skipped ?: '0') as int
-                            }
-                        } catch (parseError) {
-                            problems << "${file.path}: invalid XML"
+                    def stats = sh(returnStdout: true, script: '''
+                        set +x
+                        dir="build/test-results/test"
+                        sum_attr() {
+                            grep -ho "$1=\"[0-9]*\"" "$dir"/*.xml 2>/dev/null | grep -o '[0-9]*' | awk '{s += $1} END {print s + 0}'
                         }
+                        if ls "$dir"/*.xml > /dev/null 2>&1; then found=1; else found=0; fi
+                        echo "found=$found"
+                        echo "tests=$(sum_attr tests)"
+                        echo "failures=$(sum_attr failures)"
+                        echo "errors=$(sum_attr errors)"
+                        echo "skipped=$(sum_attr skipped)"
+                    ''').trim().split('\n').collectEntries { line ->
+                        def parts = line.split('=', 2)
+                        [(parts[0]): parts[1]]
                     }
-                    problems.each { echo "warning: ${it}" }
                     def success = currentBuild.currentResult == 'SUCCESS'
                     def branch = (env.GIT_BRANCH ?: 'unknown').replaceFirst(/^origin\//, '')
                     def commit = (env.GIT_COMMIT ?: 'unknown').take(7)
@@ -135,9 +133,13 @@ pipeline {
                         "Branch: ${branch}",
                         "Commit: ${commit}",
                     ]
-                    if (found) {
-                        def passed = Math.max(totals.tests - totals.failures - totals.errors - totals.skipped, 0)
-                        lines << "Tests: ${totals.tests} total | ${passed} passed | ${totals.failures} failed | ${totals.errors} errors | ${totals.skipped} skipped"
+                    if (stats.found == '1') {
+                        def tests = (stats.tests ?: '0') as int
+                        def failures = (stats.failures ?: '0') as int
+                        def errors = (stats.errors ?: '0') as int
+                        def skipped = (stats.skipped ?: '0') as int
+                        def passed = Math.max(tests - failures - errors - skipped, 0)
+                        lines << "Tests: ${tests} total | ${passed} passed | ${failures} failed | ${errors} errors | ${skipped} skipped"
                     } else {
                         lines << 'Tests: not run (no JUnit results)'
                         if (!success) {
@@ -179,7 +181,7 @@ pipeline {
                             currentBuild.result = 'FAILURE'
                         }
                     }
-                } catch (notifyError) {
+                } catch (Throwable notifyError) {
                     echo "Telegram notification failed: ${notifyError}"
                     if (currentBuild.currentResult == 'SUCCESS') {
                         currentBuild.result = 'FAILURE'
