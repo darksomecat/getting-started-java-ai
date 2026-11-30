@@ -142,6 +142,19 @@ jobs:
           "-Dselenide.browserBinary=$CHROME_PATH"
           "-Dwebdriver.chrome.driver=$CHROMEDRIVER_PATH"
 
+      - name: Send Telegram notification
+        if: ${{ !cancelled() }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_PROJECT: ${{ github.repository }}
+          NOTIFY_CI: GitHub Actions
+          NOTIFY_BRANCH: ${{ github.ref_name }}
+          NOTIFY_COMMIT: ${{ github.sha }}
+          NOTIFY_BUILD_STATUS: ${{ steps.tests.outcome == 'success' && 'success' || 'failure' }}
+          NOTIFY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/telegram_notify.py
+
       - name: Upload Allure results
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
