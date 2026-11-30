@@ -193,6 +193,16 @@ pipeline {
                         if [ -n "$PROXY_PASSWORD" ]; then
                             proxy_auth="$proxy_auth --proxy-password $PROXY_PASSWORD"
                         fi
+                        if [ -n "$PROXY_USER" ]; then
+                            echo "proxy user: set"
+                        else
+                            echo "proxy user: NOT set"
+                        fi
+                        if [ -n "$PROXY_PASSWORD" ]; then
+                            echo "proxy password: set"
+                        else
+                            echo "proxy password: NOT set"
+                        fi
                         code=$(curl -sS -o telegram-response.json -w "%{http_code}" -m 15 $proxy_opt $proxy_auth \
                             --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
                             --data-urlencode "text@telegram-message.txt" \
