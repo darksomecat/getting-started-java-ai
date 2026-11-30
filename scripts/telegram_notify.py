@@ -1,9 +1,8 @@
 import json
 import os
+import subprocess
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
+import tempfile
 import xml.etree.ElementTree as ET
 
 
@@ -57,7 +56,7 @@ def build_message():
         print(f"warning: {problem}", file=sys.stderr)
     success = status == "success"
     lines = [
-        f"{project} — {'SUCCESS' if success else 'FAILURE'}",
+        f"{project} - {'SUCCESS' if success else 'FAILURE'}",
         f"CI: {ci}",
         f"Branch: {branch}",
         f"Commit: {commit}",
@@ -65,8 +64,8 @@ def build_message():
     if found:
         passed = max(totals["tests"] - totals["failures"] - totals["errors"] - totals["skipped"], 0)
         lines.append(
-            f"Tests: {totals['tests']} total · {passed} passed · {totals['failures']} failed · "
-            f"{totals['errors']} errors · {totals['skipped']} skipped"
+            f"Tests: {totals['tests']} total | {passed} passed | {totals['failures']} failed | "
+            f"{totals['errors']} errors | {totals['skipped']} skipped"
         )
     else:
         lines.append("Tests: not run (no JUnit results)")
@@ -83,29 +82,39 @@ def send_message(text):
         print("Telegram notification skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set")
         return 0
     base = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
-    timeout = float(os.environ.get("TELEGRAM_TIMEOUT", "15"))
+    timeout = os.environ.get("TELEGRAM_TIMEOUT", "15")
+    proxy = os.environ.get("TELEGRAM_PROXY", "")
     url = f"{base}/bot{token}/sendMessage"
-    payload = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
-    request = urllib.request.Request(url, data=payload)
+    response_path = os.path.join(tempfile.gettempdir(), "telegram-send-response.json")
+    command = [
+        "curl", "-sS", "-o", response_path, "-w", "%{http_code}",
+        "-m", timeout,
+    ]
+    if proxy:
+        command += ["-x", proxy]
+    command += [
+        "--data-urlencode", f"chat_id={chat_id}",
+        "--data-urlencode", f"text={text}",
+        url,
+    ]
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read()
-    except urllib.error.HTTPError as exc:
-        description = ""
-        try:
-            description = json.loads(exc.read()).get("description", "")
-        except (ValueError, OSError):
-            pass
-        detail = f": {description}" if description else ""
-        print(f"Telegram API HTTP error {exc.code}{detail}", file=sys.stderr)
-        return 1
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=float(timeout) + 5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"Telegram API request failed: {exc.__class__.__name__}", file=sys.stderr)
         return 1
+    if completed.returncode != 0:
+        print(f"Telegram API request failed: {completed.stderr.strip()}", file=sys.stderr)
+        return 1
     try:
-        data = json.loads(body)
-    except ValueError:
+        with open(response_path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (ValueError, OSError):
         print("Telegram API returned a non-JSON response", file=sys.stderr)
+        return 1
+    http_code = completed.stdout.strip()
+    if http_code != "200":
+        detail = f": {data.get('description')}" if data.get("description") else ""
+        print(f"Telegram API HTTP error {http_code}{detail}", file=sys.stderr)
         return 1
     if not data.get("ok"):
         print(f"Telegram API error {data.get('error_code')}: {data.get('description')}", file=sys.stderr)

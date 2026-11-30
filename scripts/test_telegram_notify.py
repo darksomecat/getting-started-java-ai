@@ -145,7 +145,7 @@ def main():
     runner.check("message has run link", "https://example.com/run/1" in text)
     runner.check(
         "totals counted without nested suite duplication",
-        "Tests: 5 total · 2 passed · 1 failed · 1 errors · 1 skipped" in text,
+        "Tests: 5 total | 2 passed | 1 failed | 1 errors | 1 skipped" in text,
         f"text={text!r}",
     )
 
