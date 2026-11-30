@@ -88,6 +88,12 @@ pipeline {
                     fi
                     "$shell" --version
                     "$WORKSPACE_TMP/chromedriver-linux64/chromedriver" --version
+                    if ! "$shell" --headless --disable-gpu --dump-dom about:blank > /dev/null 2> "$WORKSPACE_TMP/chrome-probe.err"; then
+                        echo "Chrome launch without --no-sandbox FAILED:"
+                        cat "$WORKSPACE_TMP/chrome-probe.err"
+                    else
+                        echo "Chrome launch without --no-sandbox OK"
+                    fi
                 '''
             }
         }
@@ -101,7 +107,7 @@ pipeline {
         stage('Run UI tests') {
             steps {
                 catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
-                    sh "./gradlew test --console=plain -DbaseUrl=https://github.com -Dbrowser=${params.BROWSER} -DbrowserSize=${params.BROWSER_SIZE} -Dheadless=true \"-Dselenide.browserBinary=$WORKSPACE_TMP/chrome-headless-shell-linux64/chrome-headless-shell\" \"-Dwebdriver.chrome.driver=$WORKSPACE_TMP/chromedriver-linux64/chromedriver\" --rerun-tasks"
+                    sh "./gradlew test --console=plain -DbaseUrl=https://github.com -Dbrowser=${params.BROWSER} -DbrowserSize=${params.BROWSER_SIZE} -Dheadless=true -Dchromeoptions.args=--no-sandbox \"-Dselenide.browserBinary=$WORKSPACE_TMP/chrome-headless-shell-linux64/chrome-headless-shell\" \"-Dwebdriver.chrome.driver=$WORKSPACE_TMP/chromedriver-linux64/chromedriver\" --rerun-tasks"
                 }
             }
         }
@@ -177,10 +183,17 @@ pipeline {
                             exit 0
                         fi
                         proxy_opt=""
+                        proxy_auth=""
                         if [ -n "$TELEGRAM_PROXY" ]; then
                             proxy_opt="-x $TELEGRAM_PROXY"
                         fi
-                        code=$(curl -sS -o telegram-response.json -w "%{http_code}" -m 15 $proxy_opt \
+                        if [ -n "$PROXY_USER" ]; then
+                            proxy_auth="--proxy-user $PROXY_USER"
+                        fi
+                        if [ -n "$PROXY_PASSWORD" ]; then
+                            proxy_auth="$proxy_auth --proxy-password $PROXY_PASSWORD"
+                        fi
+                        code=$(curl -sS -o telegram-response.json -w "%{http_code}" -m 15 $proxy_opt $proxy_auth \
                             --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
                             --data-urlencode "text@telegram-message.txt" \
                             "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage") || {
